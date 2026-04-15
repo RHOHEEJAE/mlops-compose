@@ -1,0 +1,123 @@
+{
+  "title": "MLOps Infrastructure",
+  "uid": "mlops-infrastructure",
+  "timezone": "browser",
+  "schemaVersion": 36,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "실행 중인 컨테이너 수",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "engine_daemon_container_states_containers{state=\"running\"}",
+        "legendFormat": "Running"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "green", "mode": "fixed" } } }
+    },
+    {
+      "id": 2,
+      "title": "정지된 컨테이너 수",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "engine_daemon_container_states_containers{state=\"stopped\"}",
+        "legendFormat": "Stopped"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "orange", "mode": "fixed" } } }
+    },
+    {
+      "id": 3,
+      "title": "호스트 CPU 코어 수",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "engine_daemon_engine_cpus_cpus",
+        "legendFormat": "CPU Cores"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "blue", "mode": "fixed" } } }
+    },
+    {
+      "id": 4,
+      "title": "호스트 전체 메모리 (GB)",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "engine_daemon_engine_memory_bytes / 1024 / 1024 / 1024",
+        "legendFormat": "Memory GB"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "purple", "mode": "fixed" }, "unit": "GB", "decimals": 1 } }
+    },
+    {
+      "id": 5,
+      "title": "컨테이너 상태 추이",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "engine_daemon_container_states_containers{state=\"running\"}", "legendFormat": "Running" },
+        { "expr": "engine_daemon_container_states_containers{state=\"stopped\"}", "legendFormat": "Stopped" },
+        { "expr": "engine_daemon_container_states_containers{state=\"paused\"}", "legendFormat": "Paused" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 6,
+      "title": "컨테이너 액션 처리 시간 (p99)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.99, rate(engine_daemon_container_actions_seconds_bucket[5m]))", "legendFormat": "p99 latency" },
+        { "expr": "histogram_quantile(0.50, rate(engine_daemon_container_actions_seconds_bucket[5m]))", "legendFormat": "p50 latency" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 7,
+      "title": "Prometheus 스크랩 타겟 상태",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 12, "w": 8, "h": 4 },
+      "targets": [{
+        "expr": "up",
+        "legendFormat": "{{job}}"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "빌드 실패 횟수",
+      "type": "stat",
+      "gridPos": { "x": 8, "y": 12, "w": 8, "h": 4 },
+      "targets": [{
+        "expr": "sum(builder_builds_failed_total)",
+        "legendFormat": "빌드 실패"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "red", "mode": "fixed" } } }
+    },
+    {
+      "id": 9,
+      "title": "빌드 트리거 횟수",
+      "type": "stat",
+      "gridPos": { "x": 16, "y": 12, "w": 8, "h": 4 },
+      "targets": [{
+        "expr": "builder_builds_triggered_total",
+        "legendFormat": "빌드 트리거"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "blue", "mode": "fixed" } } }
+    }
+  ]
+}

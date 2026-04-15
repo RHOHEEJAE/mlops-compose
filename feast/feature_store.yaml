@@ -1,0 +1,14 @@
+project: mlops_demo
+provider: local
+registry: /feast/registry.db
+online_store:
+  type: redis
+  connection_string: redis:6379
+offline_store:
+  type: postgres
+  host: postgres
+  port: 5432
+  database: feast
+  user: airflow
+  password: airflow
+entity_key_serialization_version: 2
