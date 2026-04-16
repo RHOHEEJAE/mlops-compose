@@ -1,0 +1,24 @@
+# Feast Feature Store 설정
+# 참고: https://docs.feast.dev/getting-started/quickstart
+#
+# provider: local  → 로컬/커스텀 인프라 사용 선언
+# offline_store    → PostgreSQL (학습용 과거 피처)
+# online_store     → Redis (추론용 실시간 피처)
+
+project: mlops_demo
+provider: local
+registry: /feast/registry.db
+
+offline_store:
+  type: postgres
+  host: postgres
+  port: 5432
+  database: feast
+  user: airflow
+  password: airflow
+
+online_store:
+  type: redis
+  connection_string: redis:6379
+
+entity_key_serialization_version: 2

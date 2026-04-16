@@ -1,0 +1,113 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  AIRFLOW_IMAGE: $CI_REGISTRY_IMAGE/airflow:$CI_COMMIT_SHORT_SHA
+  FASTAPI_IMAGE: $CI_REGISTRY_IMAGE/fastapi-serving:$CI_COMMIT_SHORT_SHA
+  FEAST_IMAGE:   $CI_REGISTRY_IMAGE/feast:$CI_COMMIT_SHORT_SHA
+
+# ─────────────────────────────────────────
+# Stage 1: test
+# DAG 문법 검사 + 구조 테스트
+# ─────────────────────────────────────────
+test-dags:
+  stage: test
+  image: python:3.10-slim
+  before_script:
+    - pip install pytest apache-airflow==2.8.1 --quiet --no-warn-script-location
+  script:
+    - cd files
+    - python -m pytest tests/ -v --tb=short
+  artifacts:
+    when: always
+    reports:
+      junit: files/tests/report.xml
+
+# ─────────────────────────────────────────
+# Stage 2: build
+# Docker 이미지 빌드 → GitLab Container Registry 푸시
+# main 브랜치 머지 시에만 실행
+# ─────────────────────────────────────────
+build-airflow:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - docker build -t $AIRFLOW_IMAGE files/airflow/
+    - docker push $AIRFLOW_IMAGE
+    - docker tag $AIRFLOW_IMAGE $CI_REGISTRY_IMAGE/airflow:latest
+    - docker push $CI_REGISTRY_IMAGE/airflow:latest
+  only:
+    - main
+
+build-fastapi:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - docker build -t $FASTAPI_IMAGE files/serving/
+    - docker push $FASTAPI_IMAGE
+    - docker tag $FASTAPI_IMAGE $CI_REGISTRY_IMAGE/fastapi-serving:latest
+    - docker push $CI_REGISTRY_IMAGE/fastapi-serving:latest
+  only:
+    - main
+
+build-feast:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - docker build -t $FEAST_IMAGE files/feast/
+    - docker push $FEAST_IMAGE
+    - docker tag $FEAST_IMAGE $CI_REGISTRY_IMAGE/feast:latest
+    - docker push $CI_REGISTRY_IMAGE/feast:latest
+  only:
+    - main
+
+# ─────────────────────────────────────────
+# Stage 3: deploy
+# DAG + Feast 피처 정의를 배포 서버에 반영
+#
+# GitLab CI/CD 변수로 사전 등록 필요:
+#   SSH_PRIVATE_KEY  - 배포 서버 SSH 키
+#   DEPLOY_USER      - SSH 접속 계정 (예: ubuntu)
+#   DEPLOY_HOST      - 배포 서버 IP 또는 호스트명
+#   DEPLOY_PATH      - 서버 내 프로젝트 경로 (예: /home/ubuntu/mlops-compose)
+# ─────────────────────────────────────────
+deploy-dags:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache openssh-client rsync
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - ssh-keyscan -H $DEPLOY_HOST >> ~/.ssh/known_hosts
+  script:
+    # DAG 파일 동기화
+    - rsync -avz --delete
+        files/airflow/dags/
+        $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/files/airflow/dags/
+    # Feast 피처 정의 동기화
+    - rsync -avz --delete
+        files/feast/
+        $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/files/feast/
+    # Airflow가 새 DAG를 인식하도록 스케줄러에 알림 (선택)
+    - ssh $DEPLOY_USER@$DEPLOY_HOST
+        "cd $DEPLOY_PATH/files && docker compose exec airflow-scheduler airflow dags reserialize"
+  only:
+    - main
+  environment:
+    name: production
+    url: http://$DEPLOY_HOST:8080

@@ -1,0 +1,127 @@
+{
+  "title": "Airflow DAG Monitoring",
+  "uid": "airflow-dag-monitoring",
+  "timezone": "browser",
+  "schemaVersion": 36,
+  "version": 2,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "DAG 성공 횟수",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "airflow_dagrun_duration_success_count or vector(0)",
+        "legendFormat": "성공"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "green", "mode": "fixed" } } }
+    },
+    {
+      "id": 2,
+      "title": "태스크 전체 성공 횟수",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "airflow_ti_successes or vector(0)",
+        "legendFormat": "태스크 성공"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "green", "mode": "fixed" } } }
+    },
+    {
+      "id": 3,
+      "title": "스케줄러 하트비트",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "airflow_scheduler_heartbeat or vector(0)",
+        "legendFormat": "하트비트"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "blue", "mode": "fixed" } } }
+    },
+    {
+      "id": 4,
+      "title": "DAG 파싱 오류 수",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "airflow_dag_processing_import_errors or vector(0)",
+        "legendFormat": "오류"
+      }],
+      "options": { "colorMode": "background" },
+      "fieldConfig": { "defaults": { "color": { "fixedColor": "red", "mode": "fixed" } } }
+    },
+    {
+      "id": 5,
+      "title": "태스크별 실행 소요 시간 (초)",
+      "type": "bargauge",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "airflow_dag_ml_pipeline_generate_data_duration_sum", "legendFormat": "generate_data" },
+        { "expr": "airflow_dag_ml_pipeline_feast_materialize_duration_sum", "legendFormat": "feast_materialize" },
+        { "expr": "airflow_dag_ml_pipeline_train_model_duration_sum", "legendFormat": "train_model" },
+        { "expr": "airflow_dag_ml_pipeline_evaluate_model_duration_sum", "legendFormat": "evaluate_model" },
+        { "expr": "airflow_dag_ml_pipeline_register_model_duration_sum", "legendFormat": "register_model" }
+      ],
+      "options": { "orientation": "horizontal" },
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 6,
+      "title": "태스크별 성공 여부",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "airflow_ti_finish_ml_pipeline_generate_data_success", "legendFormat": "generate_data" },
+        { "expr": "airflow_ti_finish_ml_pipeline_feast_materialize_success", "legendFormat": "feast_materialize" },
+        { "expr": "airflow_ti_finish_ml_pipeline_train_model_success", "legendFormat": "train_model" },
+        { "expr": "airflow_ti_finish_ml_pipeline_evaluate_model_success", "legendFormat": "evaluate_model" },
+        { "expr": "airflow_ti_finish_ml_pipeline_register_model_success", "legendFormat": "register_model" }
+      ],
+      "options": { "colorMode": "background" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "미실행", "color": "gray" }, "1": { "text": "성공", "color": "green" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "DAG 전체 실행 시간 추이 (초)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 8 },
+      "targets": [{
+        "expr": "airflow_dagrun_duration_success_ml_pipeline_sum",
+        "legendFormat": "ml_pipeline 전체 소요 시간"
+      }],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 8,
+      "title": "스케줄러 루프 시간 추이",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 6 },
+      "targets": [{
+        "expr": "rate(airflow_scheduler_scheduler_loop_duration_sum[1m])",
+        "legendFormat": "스케줄러 루프"
+      }],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 9,
+      "title": "Executor 슬롯 현황",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 6 },
+      "targets": [
+        { "expr": "airflow_executor_open_slots", "legendFormat": "여유 슬롯" },
+        { "expr": "airflow_executor_running_tasks", "legendFormat": "실행 중 태스크" },
+        { "expr": "airflow_executor_queued_tasks", "legendFormat": "대기 중 태스크" }
+      ]
+    }
+  ]
+}

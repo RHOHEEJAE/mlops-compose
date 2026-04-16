@@ -1,0 +1,23 @@
+# 환경·비밀
+.env
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.Python
+venv/
+.venv/
+
+# Airflow 로컬 로그
+airflow/logs/
+
+# Feast 로컬 레지스트리
+feast/registry.db
+
+# OS
+.DS_Store
+
+# 에디터
+.idea/
+.vscode/

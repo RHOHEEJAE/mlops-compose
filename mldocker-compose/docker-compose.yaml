@@ -1,0 +1,361 @@
+x-airflow-common: &airflow-common
+  build:
+    context: ./airflow
+    dockerfile: Dockerfile
+  image: mlops-airflow:2.8.1
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ''
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__API__AUTH_BACKENDS: 'airflow.api.auth.backend.basic_auth'
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+    AWS_ACCESS_KEY_ID: minioadmin
+    AWS_SECRET_ACCESS_KEY: minioadmin
+    FEAST_REGISTRY_PATH: /feast/registry.db
+    # Airflow DAG 메트릭 → StatsD Exporter → Prometheus
+    # 모니터링 활성화 시: docker compose --profile monitoring up
+    AIRFLOW__METRICS__STATSD_ON: 'false'
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: '8125'
+    AIRFLOW__METRICS__STATSD_PREFIX: 'airflow'
+    # GitLab CI 환경변수 → Airflow 태스크로 전달 (MLflow git 태깅용)
+    # 로컬 실행 시에는 'local'로 기본값 설정됨
+    CI_COMMIT_SHA: ${CI_COMMIT_SHA:-local}
+    CI_COMMIT_BRANCH: ${CI_COMMIT_BRANCH:-local}
+    CI_PIPELINE_ID: ${CI_PIPELINE_ID:-}
+  volumes:
+    # DAG는 리포 번들 기준 루트 ./dags (airflow/는 이미지 빌드·logs/plugins 전용)
+    - ./dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+    - ./airflow/plugins:/opt/airflow/plugins
+    - ./feast:/feast
+    - ./data:/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+
+  # ─────────────────────────────────────────
+  # PostgreSQL
+  # MLflow 백엔드 DB + Airflow 메타데이터 DB
+  # Feast 오프라인 스토어
+  # ─────────────────────────────────────────
+  postgres:
+    image: postgres:15
+    container_name: mlops-postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+      POSTGRES_MULTIPLE_DATABASES: mlflow,feast
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # MinIO
+  # 로컬 S3 스토리지
+  # MLflow 모델 아티팩트 저장
+  # Feast 오프라인 피처 저장
+  # ─────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: mlops-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio-data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # MinIO 버킷 초기화
+  # 서비스 시작 시 버킷 자동 생성
+  # ─────────────────────────────────────────
+  minio-init:
+    image: minio/mc:latest
+    container_name: mlops-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb --ignore-existing local/mlflow-artifacts;
+      mc mb --ignore-existing local/feast-offline;
+      echo '버킷 생성 완료';
+      "
+
+  # ─────────────────────────────────────────
+  # MLflow
+  # 실험 추적 + 모델 레지스트리
+  # 파라미터, 메트릭, 모델 파일 기록
+  # ─────────────────────────────────────────
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.11.1
+    container_name: mlops-mlflow
+    entrypoint: >
+      /bin/sh -c "pip install psycopg2-binary boto3 -q &&
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri postgresql+psycopg2://airflow:airflow@postgres/mlflow
+      --default-artifact-root s3://mlflow-artifacts/"
+    environment:
+      # MLflow 3+: Docker DNS 호스트명(mlflow:5000)은 기본 허용 목록에 없어 403이 납니다.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow,mlflow:5000,localhost,127.0.0.1,localhost:5001,127.0.0.1:5001"
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+    ports:
+      - "5001:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  # ─────────────────────────────────────────
+  # MLflow 서빙
+  # customer-category-classifier Production 모델 서빙
+  # POST http://localhost:5002/invocations
+  # ─────────────────────────────────────────
+  mlflow-serving:
+    image: ghcr.io/mlflow/mlflow:v3.11.1
+    container_name: mlops-mlflow-serving
+    entrypoint: >
+      /bin/sh -c "pip install scikit-learn==1.3.2 boto3 psycopg2-binary -q &&
+      mlflow models serve
+      -m models:/customer-category-classifier/Production
+      --host 0.0.0.0
+      --port 5002
+      --no-conda"
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+    ports:
+      - "5002:5002"
+    depends_on:
+      - mlflow
+    restart: on-failure
+
+  # ─────────────────────────────────────────
+  # Feast Feature Server
+  # 온라인 피처 HTTP API 서빙
+  # POST http://feast-server:6566/get-online-features
+  # ─────────────────────────────────────────
+  feast-server:
+    build:
+      context: ./feast
+      dockerfile: Dockerfile
+    container_name: mlops-feast-server
+    volumes:
+      - ./feast:/feast
+    ports:
+      - "6566:6566"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+
+  # ─────────────────────────────────────────
+  # Feast Web UI (레지스트리 엔티티·피처 뷰 등 확인)
+  # http://localhost:8888  (commerce_pipeline의 feast apply 후 registry.db 반영)
+  # ─────────────────────────────────────────
+  feast-ui:
+    build:
+      context: ./feast
+      dockerfile: Dockerfile
+    container_name: mlops-feast-ui
+    working_dir: /feast
+    command: ["feast", "ui", "--host", "0.0.0.0", "--port", "8888"]
+    volumes:
+      - ./feast:/feast
+    ports:
+      - "8888:8888"
+    depends_on:
+      feast-server:
+        condition: service_started
+    restart: on-failure
+
+  # ─────────────────────────────────────────
+  # FastAPI 서빙 서버
+  # Feast Feature Server HTTP 호출 후 추론
+  # POST http://localhost:8000/predict/iris
+  # POST http://localhost:8000/predict/commerce
+  # ─────────────────────────────────────────
+  fastapi-serving:
+    build:
+      context: ./serving
+      dockerfile: Dockerfile
+    container_name: mlops-fastapi-serving
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      FEAST_SERVER_URL: http://feast-server:6566
+      DATABASE_URL: postgresql+psycopg2://airflow:airflow@postgres/feast
+    ports:
+      - "8000:8000"
+    depends_on:
+      - mlflow
+      - feast-server
+    restart: on-failure
+
+  # ─────────────────────────────────────────
+  # Redis
+  # Feast 온라인 스토어
+  # 실시간 피처 저지연 조회
+  # ─────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: mlops-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # RedisInsight
+  # Redis 데이터 시각화 UI
+  # Feast 온라인 스토어 피처 확인
+  # ─────────────────────────────────────────
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: mlops-redisinsight
+    ports:
+      - "5540:5540"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────
+  # Airflow - 웹서버
+  # DAG 관리 및 모니터링 UI
+  # ─────────────────────────────────────────
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: mlops-airflow-webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      retries: 5
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ─────────────────────────────────────────
+  # Airflow - 스케줄러
+  # DAG 스케줄링 및 태스크 실행
+  # ─────────────────────────────────────────
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: mlops-airflow-scheduler
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ─────────────────────────────────────────
+  # Airflow - 초기화
+  # DB 마이그레이션 + 기본 유저 생성
+  # ─────────────────────────────────────────
+  airflow-init:
+    <<: *airflow-common
+    container_name: mlops-airflow-init
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate &&
+        airflow users create \
+          --username admin \
+          --password admin \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────
+  # StatsD Exporter  [monitoring 프로파일]
+  # 활성화: docker compose --profile monitoring up
+  # ─────────────────────────────────────────
+  statsd-exporter:
+    image: prom/statsd-exporter:latest
+    container_name: mlops-statsd-exporter
+    profiles: ["monitoring"]
+    command:
+      - "--statsd.listen-udp=:8125"
+      - "--web.listen-address=:9102"
+    ports:
+      - "9102:9102"
+      - "8125:8125/udp"
+
+  # ─────────────────────────────────────────
+  # Prometheus  [monitoring 프로파일]
+  # ─────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: mlops-prometheus
+    profiles: ["monitoring"]
+    volumes:
+      - ./files/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - statsd-exporter
+
+  # ─────────────────────────────────────────
+  # Grafana  [monitoring 프로파일]
+  # ─────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: mlops-grafana
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./files/monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres-data:
+  minio-data:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,12 @@
+# terraform.tfvars.example
+# 실제 사용 시 이 파일을 terraform.tfvars로 복사 후 값 수정
+# cp terraform.tfvars.example terraform.tfvars
+
+aws_region          = "ap-northeast-2"
+vpc_cidr            = "10.0.0.0/16"
+public_subnet_cidr  = "10.0.1.0/24"
+private_subnet_cidr = "10.0.2.0/24"
+
+admin_ip          = "YOUR_ADMIN_IP/32"    # 예: "1.2.3.4/32"
+developer_ip_cidr = "YOUR_DEV_IP_CIDR"   # 예: "10.10.0.0/16" 또는 "1.2.3.4/32"
+key_name          = "your-key-pair-name"  # AWS에 등록된 Key Pair 이름
