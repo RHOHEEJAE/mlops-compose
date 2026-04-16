@@ -1,17 +1,19 @@
+# 환경·비밀
+.env
+*.pem
+
 # Python
 __pycache__/
 *.py[cod]
 .Python
-.venv/
 venv/
-
-# Env / secrets
-.env
-*.pem
+.venv/
 
 # Airflow / Feast 로컬
 **/airflow/logs/
+airflow/logs/
 **/feast/registry.db
+feast/registry.db
 
 # 테스트 / 도구
 .pytest_cache/
